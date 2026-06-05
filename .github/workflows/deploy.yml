@@ -1,0 +1,55 @@
+name: Build & deploy SafeWayHome app to /app
+
+# Builds the REAL frontend straight from the (public) product repo so there's no code
+# duplication — this repo only holds the deploy recipe. Serves at https://safewayhome.github.io/app/
+# and talks to the FastAPI backend at the URL in the repo variable API_BASE (set after Cloud Run deploy).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # rebuild nightly so it tracks the product repo's frontend (optional, cheap)
+  schedule:
+    - cron: "0 4 * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Fetch frontend from the product repo
+        run: git clone --depth 1 https://github.com/tlangstrom/GetHomeSafe src-repo
+      - name: Build (base=/app/, API base from repo variable)
+        working-directory: src-repo/frontend
+        env:
+          VITE_API_BASE: ${{ vars.API_BASE }}
+        run: |
+          echo "Building app with VITE_API_BASE='${VITE_API_BASE:-<empty → backend not wired yet>}'"
+          npm ci || npm install
+          npx vite build --base=/app/
+      - name: SPA 404 fallback
+        run: cp src-repo/frontend/dist/index.html src-repo/frontend/dist/404.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: src-repo/frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
